@@ -88,7 +88,21 @@ SENHA_SITE=$SENHA_SITE
 SENHA_COLETOR=$SENHA_COLETOR
 CONFIG
 fi
+SESSION_SECRET=
 . "$CONFIG_DIR/central.env"
+if [ -z "$SESSION_SECRET" ]; then
+    if [ -f "$CONFIG_DIR/site.env" ]; then
+        SESSION_SECRET="$(sed -n 's/^SESSION_SECRET=//p' "$CONFIG_DIR/site.env" | tail -n 1)"
+    fi
+    if [ -z "$SESSION_SECRET" ]; then
+        SESSION_SECRET="$(openssl rand -hex 32)"
+    fi
+    printf '\nSESSION_SECRET=%q\n' "$SESSION_SECRET" >> "$CONFIG_DIR/central.env"
+fi
+SLACK_BOT_TOKEN="${SLACK_BOT_TOKEN:-}"
+if [ -f "$CONFIG_DIR/site.env" ]; then
+    SLACK_BOT_TOKEN="$(sed -n 's/^SLACK_BOT_TOKEN=//p' "$CONFIG_DIR/site.env" | tail -n 1)"
+fi
 
 cat > "$CONFIG_DIR/mysql.env" <<CONFIG
 MYSQL_ROOT_PASSWORD=$SENHA_ROOT
@@ -114,6 +128,8 @@ COLETOR_DB_HOST=$IP_PRIVADO
 COLETOR_DB_PORT=3306
 COLETOR_DB_USER=aeroguard_coletor
 COLETOR_DB_PASSWORD=$SENHA_COLETOR
+SESSION_SECRET=$SESSION_SECRET
+SLACK_BOT_TOKEN=$SLACK_BOT_TOKEN
 CONFIG
 chmod 600 "$CONFIG_DIR/central.env" "$CONFIG_DIR/mysql.env" "$CONFIG_DIR/admin.cnf" "$CONFIG_DIR/site.env"
 

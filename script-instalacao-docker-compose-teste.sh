@@ -107,6 +107,7 @@ rmdir "$CLONE_DIR"
 
 DB_PASSWORD="$(openssl rand -hex 24)"
 DB_ROOT_PASSWORD="$(openssl rand -hex 24)"
+SESSION_SECRET="$(openssl rand -hex 32)"
 PUBLIC_IP="$(curl -fsS --max-time 3 https://ifconfig.me 2>/dev/null || echo localhost)"
 
 cat > "$ENV_FILE" <<EOF
@@ -128,6 +129,8 @@ MYSQL_DATABASE=AeroGuard
 MYSQL_USER=aeroguard_user
 MYSQL_PASSWORD=$DB_PASSWORD
 MYSQL_ROOT_PASSWORD=$DB_ROOT_PASSWORD
+SESSION_SECRET=$SESSION_SECRET
+SLACK_BOT_TOKEN=
 EOF
 chmod 600 "$ENV_FILE"
 
@@ -167,6 +170,8 @@ services:
       db:
         condition: service_healthy
     environment:
+      SESSION_SECRET: ${SESSION_SECRET:?Configure SESSION_SECRET}
+      SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-}
       AMBIENTE_PROCESSO: ${AMBIENTE_PROCESSO}
       APP_PORT: ${APP_PORT}
       APP_HOST: ${APP_HOST}
