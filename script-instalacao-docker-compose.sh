@@ -1,5 +1,6 @@
 #!/bin/bash
 set -e
+umask 077
 
 echo "======================================================"
 echo "    Iniciando Instalacao da Central AeroGuard        "
@@ -14,7 +15,7 @@ sudo apt update -y > /dev/null 2>&1 && sudo apt upgrade -y > /dev/null 2>&1
 
 # 3. Instalacao do Docker e dependencias
 echo "[ 2/5 ] Instalando Docker..."
-sudo apt install -y docker.io curl > /dev/null 2>&1
+sudo apt install -y docker.io curl openssl > /dev/null 2>&1
 sudo systemctl start docker > /dev/null 2>&1
 sudo systemctl enable docker > /dev/null 2>&1
 
@@ -29,6 +30,7 @@ curl -fsSL "https://raw.githubusercontent.com/AeroGuard-PI/docker-compose/main/d
 
 # 6. Gerar arquivo .env para o ambiente e coletores
 echo "[ 5/5 ] Gerando arquivo .env da aplicacao..."
+if [ ! -f .env ]; then
 cat > .env << ENV
 AMBIENTE_PROCESSO=producao
 APP_PORT=8080
@@ -41,7 +43,17 @@ COLETOR_DB_HOST=${ip_publico}
 COLETOR_DB_PORT=3306
 COLETOR_DB_USER=aeroguard_user
 COLETOR_DB_PASSWORD=AeroGuard@2026
+SLACK_BOT_TOKEN=
 ENV
+fi
+
+SESSION_SECRET="$(sed -n 's/^SESSION_SECRET=//p' .env | tail -n 1)"
+if [ -z "$SESSION_SECRET" ] || [ "$SESSION_SECRET" = '""' ] || [ "$SESSION_SECRET" = "''" ]; then
+    SESSION_SECRET="$(openssl rand -hex 32)"
+    sed -i '/^SESSION_SECRET=/d' .env
+    printf '\nSESSION_SECRET=%s\n' "$SESSION_SECRET" >> .env
+fi
+chmod 600 .env
 
 # 7. Subir os servicos com Docker Compose
 echo "-> Subindo containers da Central..."
