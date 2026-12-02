@@ -54,6 +54,14 @@ sudo docker run -d --name aeroguard-java --network host --restart always \
     --env-file coletor.env -v /:/host:ro -e HOST_ROOT=/host \
     aeroguard-java > /dev/null 2>&1
 
+echo "-> Validando primeira coleta no banco..."
+sudo docker run --rm --network host \
+    -v "$(pwd)":/config \
+    -v /:/host:ro \
+    -e HOST_ROOT=/host \
+    -e AEROGUARD_ENV=/config/coletor.env \
+    aeroguard-python python configurar.py --aguardar 0 || echo "Aviso: primeira coleta ainda não confirmada; verifique com 'aeroguard logs'."
+
 # 7. Configurando comando global 'aeroguard' e aliases de apresentacao
 echo "-> Configurando comando global 'aeroguard' e aliases..."
 ENV_FILE="$(pwd)/coletor.env"
