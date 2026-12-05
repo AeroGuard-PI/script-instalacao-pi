@@ -18,8 +18,33 @@ sudo systemctl enable docker > /dev/null 2>&1
 # 3. Baixando os repositorios dos coletores
 echo "[ 3/5 ] Baixando os projetos dos coletores..."
 mkdir -p aeroguard-cliente && cd aeroguard-cliente
+
+# Selecao da branch do coletor Python
+BRANCH_PYTHON="main"
+BRANCHES_REMOTAS=($(git ls-remote --heads https://github.com/AeroGuard-PI/script-python.git 2>/dev/null | awk '{print $2}' | sed 's|refs/heads/||' | sort))
+
+if [ ${#BRANCHES_REMOTAS[@]} -gt 1 ]; then
+    echo ""
+    echo "Branches disponiveis para o coletor Python:"
+    INDICE=1
+    for NOME_BRANCH in "${BRANCHES_REMOTAS[@]}"; do
+        echo "  ${INDICE}) ${NOME_BRANCH}"
+        INDICE=$((INDICE + 1))
+    done
+    echo ""
+    read -p "Escolha o numero da branch (Enter para 'main'): " ESCOLHA_BRANCH
+    if [ -n "$ESCOLHA_BRANCH" ] && [[ "$ESCOLHA_BRANCH" =~ ^[0-9]+$ ]]; then
+        POSICAO=$((ESCOLHA_BRANCH - 1))
+        if [ "$POSICAO" -ge 0 ] && [ "$POSICAO" -lt ${#BRANCHES_REMOTAS[@]} ]; then
+            BRANCH_PYTHON="${BRANCHES_REMOTAS[$POSICAO]}"
+        fi
+    fi
+fi
+
+echo "-> Usando branch '${BRANCH_PYTHON}' para script-python..."
+rm -rf java-client script-python
 git clone --depth 1 https://github.com/AeroGuard-PI/java-client.git > /dev/null 2>&1
-git clone --depth 1 https://github.com/AeroGuard-PI/script-python.git > /dev/null 2>&1
+git clone --depth 1 -b "$BRANCH_PYTHON" https://github.com/AeroGuard-PI/script-python.git > /dev/null 2>&1
 
 # 4. Construindo imagens locais - aqui o docker builda o jar automaticamente
 echo "[ 4/5 ] Construindo imagens dos coletores Java e Python..."
@@ -42,13 +67,53 @@ if ! grep -q "^SLACK_BOT_TOKEN=" coletor.env 2>/dev/null; then
     echo "SLACK_BOT_TOKEN=${SLACK_TOKEN_INPUT}" >> coletor.env
 fi
 
+# Selecao do arquivo Python (ignora configurar.py)
+PYTHON_SCRIPT="script-coleta-python.py"
+SCRIPTS_PY=()
+for ARQ in script-python/*.py; do
+    NOME_ARQ="$(basename "$ARQ")"
+    if [ "$NOME_ARQ" != "configurar.py" ]; then
+        SCRIPTS_PY+=("$NOME_ARQ")
+    fi
+done
+
+if [ ${#SCRIPTS_PY[@]} -eq 1 ]; then
+    PYTHON_SCRIPT="${SCRIPTS_PY[0]}"
+elif [ ${#SCRIPTS_PY[@]} -gt 1 ]; then
+    echo ""
+    echo "Scripts Python disponiveis na branch '${BRANCH_PYTHON}':"
+    INDICE=1
+    for NOME_ARQ in "${SCRIPTS_PY[@]}"; do
+        echo "  ${INDICE}) ${NOME_ARQ}"
+        INDICE=$((INDICE + 1))
+    done
+    echo ""
+    read -p "Escolha o numero do script (Enter para '${PYTHON_SCRIPT}'): " ESCOLHA_PY
+    if [ -n "$ESCOLHA_PY" ] && [[ "$ESCOLHA_PY" =~ ^[0-9]+$ ]]; then
+        POSICAO=$((ESCOLHA_PY - 1))
+        if [ "$POSICAO" -ge 0 ] && [ "$POSICAO" -lt ${#SCRIPTS_PY[@]} ]; then
+            PYTHON_SCRIPT="${SCRIPTS_PY[$POSICAO]}"
+        fi
+    fi
+fi
+
+PYTHON_ARGS=""
+if [ "$PYTHON_SCRIPT" = "script-coleta-python.py" ]; then
+    PYTHON_ARGS="--coletar"
+fi
+
+sed -i '/^PYTHON_SCRIPT=/d' coletor.env 2>/dev/null || true
+sed -i '/^PYTHON_ARGS=/d' coletor.env 2>/dev/null || true
+echo "PYTHON_SCRIPT=${PYTHON_SCRIPT}" >> coletor.env
+echo "PYTHON_ARGS=${PYTHON_ARGS}" >> coletor.env
+
 # 6. Subindo os containers em segundo plano com restart automatico
-echo "-> Iniciando monitoramento em segundo plano..."
+echo "-> Iniciando monitoramento em segundo plano (${PYTHON_SCRIPT})..."
 sudo docker rm -f aeroguard-python aeroguard-java > /dev/null 2>&1 || true
 
 sudo docker run -d --name aeroguard-python --network host --restart always \
     --env-file coletor.env -v /:/host:ro -e HOST_ROOT=/host \
-    aeroguard-python python script-coleta-python.py --coletar > /dev/null 2>&1
+    aeroguard-python python "${PYTHON_SCRIPT}" ${PYTHON_ARGS} > /dev/null 2>&1
 
 sudo docker run -d --name aeroguard-java --network host --restart always \
     --env-file coletor.env -v /:/host:ro -e HOST_ROOT=/host \
@@ -134,13 +199,19 @@ atualizar_python() {
     if [[ "\$PULL" =~ ^[sS]$ ]]; then
         git -C "\${PY_DIR}" pull
     fi
+    local PY_SCRIPT=\$(grep "^PYTHON_SCRIPT=" "\${ENV_FILE}" 2>/dev/null | cut -d= -f2-)
+    local PY_ARGS=\$(grep "^PYTHON_ARGS=" "\${ENV_FILE}" 2>/dev/null | cut -d= -f2-)
+    if [ -z "\$PY_SCRIPT" ]; then
+        PY_SCRIPT="script-coleta-python.py"
+        PY_ARGS="--coletar"
+    fi
     echo "-> Rebuildando imagem aeroguard-python..."
     sudo docker build -t aeroguard-python "\${PY_DIR}"
-    echo "-> Reiniciando coletor principal..."
+    echo "-> Reiniciando coletor principal (\${PY_SCRIPT})..."
     sudo docker rm -f aeroguard-python > /dev/null 2>&1 || true
     sudo docker run -d --name aeroguard-python --network host --restart always \
         --env-file "\${ENV_FILE}" -v /:/host:ro -e HOST_ROOT=/host \
-        aeroguard-python python script-coleta-python.py --coletar > /dev/null 2>&1
+        aeroguard-python python "\${PY_SCRIPT}" \${PY_ARGS} > /dev/null 2>&1
     echo "Coletor Python atualizado e rodando!"
 }
 
@@ -154,11 +225,17 @@ trocar_banco() {
     NOVO_IP="\${NOVO_IP%%/*}"
     NOVO_IP="\${NOVO_IP%:8080}"
     sed -i "s|^DB_HOST=.*|DB_HOST=\${NOVO_IP}|" "\${ENV_FILE}"
+    local PY_SCRIPT=\$(grep "^PYTHON_SCRIPT=" "\${ENV_FILE}" 2>/dev/null | cut -d= -f2-)
+    local PY_ARGS=\$(grep "^PYTHON_ARGS=" "\${ENV_FILE}" 2>/dev/null | cut -d= -f2-)
+    if [ -z "\$PY_SCRIPT" ]; then
+        PY_SCRIPT="script-coleta-python.py"
+        PY_ARGS="--coletar"
+    fi
     echo "DB_HOST atualizado para \${NOVO_IP}. Reiniciando coletores..."
     sudo docker rm -f aeroguard-python > /dev/null 2>&1 || true
     sudo docker run -d --name aeroguard-python --network host --restart always \
         --env-file "\${ENV_FILE}" -v /:/host:ro -e HOST_ROOT=/host \
-        aeroguard-python python script-coleta-python.py --coletar > /dev/null 2>&1
+        aeroguard-python python "\${PY_SCRIPT}" \${PY_ARGS} > /dev/null 2>&1
     if sudo docker ps -a --format '{{.Names}}' | grep -q "^aeroguard-java$"; then
         sudo docker rm -f aeroguard-java > /dev/null 2>&1 || true
         sudo docker run -d --name aeroguard-java --network host --restart always \
