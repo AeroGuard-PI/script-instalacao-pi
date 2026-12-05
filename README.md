@@ -8,7 +8,7 @@ Existem duas formas de instalar a Central (onde ficam o banco e o site) e um scr
 
 ## 1. Central (Modo Docker Compose - Recomendado)
 
-Sobe a Central completa usando imagens pré-compiladas do Docker Hub (`hnrq7/aeroguard-db:1.2` e `hnrq7/aeroguard-site:1.2`), criando a rede, volumes persistentes e gerando o `.env` de produção de forma automática.
+Sobe a Central completa usando imagens pré-compiladas do Docker Hub (`hnrq7/aeroguard-db:1.8`, `hnrq7/aeroguard-site:1.12` e `hnrq7/aeroguard-preditivo:1.0`), criando a rede, volumes persistentes e gerando o `.env` de produção de forma automática.
 
 Execute o comando em linha única:
 
